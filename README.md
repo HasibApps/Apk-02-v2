@@ -77,8 +77,8 @@ https://github.com/HasibApps/Apk-02-v2/releases/download/v8.0.0/PDF-Gallery-v8.0
 | **সাইনিং Key Alias** | `upload` (`my-upload-key.jks`) |
 | **সার্টিফিকেট SHA-256** | `60:13:41:76:BC:D9:A8:98:72:F5:28:FC:15:F1:D6:A6:B4:B5:D8:95:47:6A:C4:37:FF:1D:9A:C6:D6:5D:54:B8` |
 | **সার্টিফিকেট SHA-1** | `86:F2:27:5B:B9:41:D6:BA:BE:B7:D2:BC:10:BA:7B:F2:99:D1:89:84` |
-| **APK SHA-256** | `66675528a34ac153b895281d7eef2c2559aedea58f48c66eb59666cb6864521e` |
-| **বিল্ড তথ্য** | [GitHub Actions Run #1](https://github.com/HasibApps/Apk-02-v2/actions/runs/50794202424) · Commit [`2bdf4ac`](https://github.com/HasibApps/Apk-02-v2/commit/2bdf4ac) · `21 Dec 2026, 11:54 UTC` |
+| **APK SHA-256** | `c086a1a705dfd8d22d5911ad4d7fceb17aeb41235aa97bb28c82ef35e07c5374` |
+| **বিল্ড তথ্য** | [GitHub Actions Run #50795054832](https://github.com/HasibApps/Apk-02-v2/actions/runs/50795054832) · Commit [`ce138ee`](https://github.com/HasibApps/Apk-02-v2/commit/ce138ee) · `21 Dec 2026, 12:00 UTC` |
 
 <details>
 <summary><b>🔍 APK-এর SHA-256 চেকসাম ও সিগনেচার যাচাই করবেন যেভাবে</b></summary>
@@ -86,7 +86,7 @@ https://github.com/HasibApps/Apk-02-v2/releases/download/v8.0.0/PDF-Gallery-v8.0
 ```bash
 # Linux / macOS / Termux — ফাইল চেকসাম যাচাই
 sha256sum PDF-Gallery-v8.0.0-release.apk
-# -> 66675528a34ac153b895281d7eef2c2559aedea58f48c66eb59666cb6864521e
+# -> c086a1a705dfd8d22d5911ad4d7fceb17aeb41235aa97bb28c82ef35e07c5374
 
 # Windows PowerShell — ফাইল চেকসাম যাচাই
 Get-FileHash PDF-Gallery-v8.0.0-release.apk -Algorithm SHA256
@@ -222,7 +222,7 @@ apksigner verify --verbose --print-certs PDF-Gallery-v8.0.0-release.apk
 | কাজ | লিংক |
 | --- | --- |
 | ▶️ Workflow (Build & Release Signed APK) | [actions/workflows/build.yml](https://github.com/HasibApps/Apk-02-v2/actions/workflows/build.yml) |
-| ✅ সর্বশেষ সফল বিল্ড রান | [Run #50794202424](https://github.com/HasibApps/Apk-02-v2/actions/runs/50794202424) |
+| ✅ সর্বশেষ সফল বিল্ড রান | [Run #50795054832](https://github.com/HasibApps/Apk-02-v2/actions/runs/50795054832) |
 | 🕐 সব বিল্ড রান ইতিহাস | [Actions Runs](https://github.com/HasibApps/Apk-02-v2/actions) |
 | 📦 আর্টিফ্যাক্ট (প্রতিটি রানে APK) | প্রতিটি Run → *Artifacts* সেকশন |
 | 🏷️ রিলিজ পেজ (APK সহ) | [Release v8.0.0](https://github.com/HasibApps/Apk-02-v2/releases/tag/v8.0.0) |
