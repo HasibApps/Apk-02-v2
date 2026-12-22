@@ -42,7 +42,10 @@ jobs:
       - name: Sign with debug.keystore and verify
         id: apk
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          # লগ ডাউনলোড না করেও কারণ দেখা যায়, তাই ব্যর্থ কমান্ড ও শেষ কয়েক লাইন annotation-এ দেওয়া হয়
+          exec > >(tee step.log) 2>&1
+          trap 'c="$BASH_COMMAND"; n=$LINENO; sleep 2; echo "::error title=line $n::$c%0A$(tail -n 25 step.log | sed "s/%/%25/g" | awk "{printf \"%s%%0A\", \$0}")"' ERR
           TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           OUT="PDF-Gallery-$TAG-signed-603D.apk"
 
