@@ -1,0 +1,175 @@
+name: Build & Release Signed APK
+
+# নতুন রিলিজ দিতে app/build.gradle.kts-এ versionCode ও versionName বাড়ান,
+# .github/release-notes/v<ভার্সন>.md লিখুন, তারপর push করুন।
+on:
+  push:
+    branches: [main, "arena/**"]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".env.example"
+      - "my-upload-key.jks"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+    inputs:
+      overwrite_release:
+        description: "এই ভার্সনের রিলিজ আগে থেকে থাকলে তার APK বদলে দাও"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-and-release
+  cancel-in-progress: false
+
+env:
+  # আগের সব রিলিজ (v8.0.0 থেকে) এই সার্টিফিকেটে সাইন করা। এটি বদলালে ব্যবহারকারীরা আর আপডেট করতে পারবেন না।
+  CERT_SHA256: 60134176bcd9a89872f528fc15f1d6a6b4b5d895476ac437ff1d9ac6d65d54b8
+
+jobs:
+  release:
+    name: Build signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'ATL-Release-2026-Keystore' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'ATL-Release-2026-Keystore' }}
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Show why the build failed
+        if: failure()
+        run: |
+          [ -f "$RUNNER_TEMP/build.log" ] || exit 0
+          REASON="$(grep -E -A 12 '^e: |What went wrong' "$RUNNER_TEMP/build.log" | head -50)"
+          echo "::error title=Gradle build failed::${REASON//$'\n'/%0A}"
+
+      - name: Check signing key and in-place update
+        id: apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+
+          # প্রিন্ট করে: <package> <versionCode> <versionName> <certificate SHA-256>
+          describe() {
+            local cert
+            cert="$("$TOOLS/apksigner" verify --print-certs "$1" \
+              | grep -oiE 'certificate SHA-256 digest: [0-9a-f]{64}' | awk '{ print tolower($NF) }' | sort -u)"
+            "$TOOLS/aapt2" dump badging "$1" \
+              | sed -nE "s/^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'.*/\1 \2 \3 $cert/p"
+          }
+
+          APK=PDF-Gallery-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          "$TOOLS/apksigner" verify --verbose "$APK"
+          read -r PKG CODE NAME CERT <<< "$(describe "$APK")"
+          TAG="v$NAME"
+          if [ "$CERT" != "$CERT_SHA256" ]; then
+            echo "::error::ভুল সাইনিং সার্টিফিকেট: $CERT"
+            exit 1
+          fi
+
+          # আগের সর্বোচ্চ ভার্সনের APK-র সাথে মেলানো: একই package ও key, আর versionCode বড় হতে হবে।
+          # শুধু v<সংখ্যা> ট্যাগ ধরা হয়, তাই হাতে বানানো অন্য রিলিজ থাকলেও বিল্ড আটকায় না।
+          PREV="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | grep -E '^v[0-9]+(\.[0-9]+)*$' | grep -vxF "$TAG" | sort -V | tail -n 1 || true)"
+          UPDATE="আগের কোনো রিলিজ নেই"
+          if [ -n "$PREV" ]; then
+            gh release download "$PREV" --pattern "$APK" --output "$RUNNER_TEMP/previous.apk"
+            read -r OLD_PKG OLD_CODE _ OLD_CERT <<< "$(describe "$RUNNER_TEMP/previous.apk")"
+            if [ "$PKG" != "$OLD_PKG" ] || [ "$CERT" != "$OLD_CERT" ] || [ "$CODE" -le "$OLD_CODE" ]; then
+              echo "::error::$PREV থেকে আপডেট হবে না। আগের: $OLD_PKG $OLD_CODE $OLD_CERT, নতুন: $PKG $CODE $CERT"
+              exit 1
+            fi
+            UPDATE="$PREV (versionCode $OLD_CODE) থেকে সরাসরি আপডেট হবে"
+          fi
+
+          VERSIONED="PDF-Gallery-$TAG-release.apk"
+          cp "$APK" "$VERSIONED"
+          sha256sum "$VERSIONED" "$APK" | tee SHA256SUMS.txt
+          SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+          BYTES="$(stat -c %s "$APK")"
+          {
+            echo "tag=$TAG"
+            echo "package=$PKG"
+            echo "code=$CODE"
+            echo "file=$VERSIONED"
+            echo "sha256=$SHA"
+            echo "size=$(awk "BEGIN { printf \"%.1f MiB\", $BYTES / 1048576 }")"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice title=$VERSIONED::$PKG, versionCode $CODE, $BYTES bytes, SHA-256 $SHA, certificate $CERT. $UPDATE"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.apk.outputs.file }}
+          path: |
+            ${{ steps.apk.outputs.file }}
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.apk.outputs.tag }}
+          PACKAGE: ${{ steps.apk.outputs.package }}
+          CODE: ${{ steps.apk.outputs.code }}
+          FILE: ${{ steps.apk.outputs.file }}
+          SHA256: ${{ steps.apk.outputs.sha256 }}
+          SIZE: ${{ steps.apk.outputs.size }}
+          OVERWRITE: ${{ inputs.overwrite_release }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/notes.md"
+          {
+            cat ".github/release-notes/$TAG.md" 2> /dev/null || echo "PDF Gallery $TAG"
+            echo
+            echo "### APK তথ্য"
+            echo
+            echo "| বিষয় | তথ্য |"
+            echo "| --- | --- |"
+            echo "| ফাইল | \`$FILE\` ($SIZE) |"
+            echo "| ভার্সন | \`${TAG#v}\` (versionCode \`$CODE\`) |"
+            echo "| প্যাকেজ | \`$PACKAGE\` |"
+            echo "| APK SHA-256 | \`$SHA256\` |"
+            echo "| সাইনিং সার্টিফিকেট SHA-256 | \`$CERT_SHA256\` |"
+            echo "| বিল্ড | [GitHub Actions রান]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID), commit $GITHUB_SHA |"
+          } > "$NOTES"
+          cat "$NOTES" >> "$GITHUB_STEP_SUMMARY"
+
+          ASSETS=("$FILE" PDF-Gallery-release.apk SHA256SUMS.txt)
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "PDF Gallery $TAG" --notes-file "$NOTES" --target "$GITHUB_SHA" --latest
+          elif [ "$OVERWRITE" = "true" ]; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --notes-file "$NOTES"
+          else
+            # প্রকাশিত APK বদলালে README-র SHA-256 আর মিলবে না, তাই হাত দেওয়া হয় না
+            echo "::notice::$TAG আগেই প্রকাশিত, তাই বদলানো হয়নি। নতুন রিলিজের জন্য versionCode ও versionName বাড়ান।"
+          fi
