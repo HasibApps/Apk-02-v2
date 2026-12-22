@@ -45,14 +45,14 @@ jobs:
           set -Eeuo pipefail
           # লগ ডাউনলোড না করেও কারণ দেখা যায়, তাই ব্যর্থ কমান্ড ও শেষ কয়েক লাইন annotation-এ দেওয়া হয়
           exec > >(tee step.log) 2>&1
-          trap 'c="$BASH_COMMAND"; n=$LINENO; sleep 2; echo "::error title=line $n::$c%0A$(tail -n 25 step.log | sed "s/%/%25/g" | awk "{printf \"%s%%0A\", \$0}")"' ERR
+          trap 'c="$(head -n 1 <<< "$BASH_COMMAND")"; n=$LINENO; sleep 2; echo "::error title=line $n::$c%0A$(tail -n 25 step.log | sed "s/%/%25/g" | awk "{printf \"%s%%0A\", \$0}")"' ERR
           TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           OUT="PDF-Gallery-$TAG-signed-603D.apk"
 
           "$TOOLS/apksigner" sign \
             --ks debug.keystore --ks-key-alias androiddebugkey \
             --ks-pass pass:android --key-pass pass:android \
-            --v4-signing-enabled false \
+            --v1-signing-enabled false --v4-signing-enabled false \
             --out "$OUT" original.apk
 
           "$TOOLS/apksigner" verify --verbose --print-certs "$OUT" | tee verify.txt
@@ -64,11 +64,17 @@ jobs:
           fi
           "$TOOLS/zipalign" -c 4 "$OUT"
 
-          # শুধু সই বদলেছে কি না: ভেতরের প্রতিটি ফাইল, package ও ভার্সন মিলিয়ে দেখা
+          # শুধু সই বদলেছে কি না: সই-ফাইল বাদে ভেতরের প্রতিটি ফাইল, package ও ভার্সন মিলিয়ে দেখা
           python3 - original.apk "$OUT" <<'EOF'
-          import sys, zipfile
-          a, b = (sorted((i.filename, i.CRC, i.file_size) for i in zipfile.ZipFile(p).infolist()) for p in sys.argv[1:])
-          sys.exit(0 if a == b else "APK-র ভেতরের ফাইল বদলে গেছে")
+          import re, sys, zipfile
+          SIGNATURE = r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))"
+          def entries(path):
+              return {i.filename: (i.CRC, i.file_size) for i in zipfile.ZipFile(path).infolist()
+                      if not re.fullmatch(SIGNATURE, i.filename)}
+          a, b = map(entries, sys.argv[1:])
+          changed = sorted(n for n in a.keys() | b.keys() if a.get(n) != b.get(n))
+          if changed:
+              sys.exit(f"APK-র ভেতরের {len(changed)}টি ফাইল বদলে গেছে: {', '.join(changed[:10])}")
           EOF
           package() { "$TOOLS/aapt2" dump badging "$1" | grep '^package:'; }
           [ "$(package original.apk)" = "$(package "$OUT")" ]
@@ -81,7 +87,8 @@ jobs:
             echo "sha256=$SHA256"
             echo "version=$NAME (versionCode $CODE)"
           } >> "$GITHUB_OUTPUT"
-          echo "::notice title=$OUT::versionName $NAME, versionCode $CODE, $BYTES bytes, SHA-256 $SHA256, certificate SHA-1 $SHA1"
+          SCHEMES="$("$TOOLS/apksigner" verify --verbose original.apk | grep -E '^Verified using.*true' | awk '{ print $3 }' | tr '\n' ' ')"
+          echo "::notice title=$OUT::versionName $NAME, versionCode $CODE, $BYTES bytes, SHA-256 $SHA256, certificate SHA-1 $SHA1 (original schemes: $SCHEMES)"
 
       - name: Add it to the release
         env:
